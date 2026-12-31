@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseWorkspacePathsCsv } from '../../host/core/csv.js'
 import { sm3Hex } from '../../host/core/sm3.js'
-import { importPlannedSession, planLoadRoamedSession } from '../../host/import/load.js'
+import { adaptWorkingDirectoryEvents, importPlannedSession, planLoadRoamedSession } from '../../host/import/load.js'
 import {
   createFakeHost,
   createFakeImportServices,
@@ -1103,4 +1103,52 @@ test('import: the happy path returns an empty warnings array', async (t) => {
   const result = await importPlannedSession({ ctx: fixture.ctx, plan: fixture.plan })
   assert.equal(result.kind, 'loaded')
   assert.deepEqual(result.warnings, [])
+})
+
+test('import: workspace-root/change directories from another platform adapt to the target workspace', async (t) => {
+  const foreignCwd = process.platform === 'win32'
+    ? '/Users/remote/taas-platform/.agents/worktrees/dsh-1'
+    : 'C:\\Users\\remote\\taas-platform\\.agents\\worktrees\\dsh-1'
+  const root = await tempDir(t)
+  const nativeOther = join(root, 'other-local-dir')
+  const originalEvents = [
+    turnStart(0),
+    event(1, 'workspace-root/change', { cwd: foreignCwd }),
+    event(2, 'workspace-root/change', { cwd: nativeOther, host: { id: 'host-1', cwd: nativeOther } }),
+    turnEnd(3),
+    titleEvent(4, '远端标题'),
+  ]
+  const fixture = await makeImportFixture(t, { sessionOptions: { events: originalEvents } })
+  assert.equal(fixture.plan.kind, 'ready')
+  const result = await importPlannedSession({ ctx: fixture.ctx, plan: fixture.plan })
+  assert.equal(result.kind, 'loaded')
+
+  const createCall = fixture.calls.find(call => call.type === 'sessionData.create')
+  assert.equal(createCall.meta.cwd, fixture.workspaceDir)
+  // The foreign host path is replaced with the target workspace main directory.
+  assert.equal(createCall.seed[1].data.cwd, fixture.workspaceDir)
+  // A native absolute path and the optional execution host are preserved.
+  assert.deepEqual(createCall.seed[2], originalEvents[2])
+  // The validated source rows and the remote log stay untouched.
+  assert.equal(originalEvents[1].data.cwd, foreignCwd)
+  const remoteText = await readFile(fixture.session.logFile, 'utf8')
+  assert.ok(remoteText.includes(JSON.stringify(foreignCwd).slice(1, -1)))
+})
+
+test('adaptWorkingDirectoryEvents rewrites relative cwd values and keeps other event data', () => {
+  const target = join(process.cwd(), 'target-workspace')
+  const original = [
+    event(0, 'workspace-root/change', { cwd: 'relative/dir', host: { id: 'host-1', cwd: 'C:\\host' } }),
+    event(1, 'turn/start', { turn: 1 }),
+  ]
+  const adapted = adaptWorkingDirectoryEvents(original, target)
+  assert.notEqual(adapted, original)
+  assert.equal(adapted[0].data.cwd, target)
+  assert.deepEqual(adapted[0].data.host, { id: 'host-1', cwd: 'C:\\host' })
+  assert.equal(adapted[1], original[1])
+  assert.equal(original[0].data.cwd, 'relative/dir')
+
+  const native = [event(0, 'workspace-root/change', { cwd: target })]
+  assert.equal(adaptWorkingDirectoryEvents(native, target), native)
+  assert.equal(adaptWorkingDirectoryEvents([event(0, 'turn/start', { turn: 1 })], target)[0].type, 'turn/start')
 })
