@@ -66,6 +66,60 @@ import {
   workspaceToInfo,
 } from './workspaces.js'
 
+/** Session event carrying the Session's authoritative working directory. */
+const WORKSPACE_ROOT_CHANGE = 'workspace-root/change'
+
+/**
+ * Whether `cwd` is an absolute directory path for the current host platform.
+ * On Windows `path.isAbsolute('/Users/remote')` is true (current-drive root), so
+ * a POSIX-rooted path roamed from macOS/Linux is treated as foreign there.
+ *
+ * @param {unknown} cwd - candidate working directory value.
+ * @returns {boolean} true when the value is native absolute for this host.
+ */
+function isLocalAbsoluteDirectory(cwd) {
+  if (typeof cwd !== 'string' || cwd.length === 0) return false
+  if (process.platform === 'win32') {
+    return cwd.startsWith('/') ? cwd.startsWith('//') : /^[A-Za-z]:[\\/]/u.test(cwd) || cwd.startsWith('\\\\')
+  }
+  return cwd.startsWith('/')
+}
+
+/**
+ * Adapt the imported event seed to the target workspace.
+ *
+ * A roamed session can contain `workspace-root/change` events recorded on
+ * another device. Their `cwd` may not be a native absolute path here (for
+ * example a Windows drive path on macOS/Linux); DSH's `workingDirectory`
+ * projection validates it with the host platform's `path.isAbsolute`, so
+ * history loading would fail with `Invalid input`. Replace only directories
+ * that are not usable absolute paths on this host with the target workspace
+ * main directory; native absolute paths and all other fields (including an
+ * optional execution host) are preserved.
+ *
+ * Neither the input array nor its event objects are mutated. When no rewrite
+ * is needed the original array is returned.
+ *
+ * @param {readonly object[]} events - validated v4 event rows in seq order.
+ * @param {string} workspacePath - target workspace main directory.
+ * @returns {readonly object[]} original or rewritten event rows.
+ */
+export function adaptWorkingDirectoryEvents(events, workspacePath) {
+  if (!Array.isArray(events) || typeof workspacePath !== 'string' || workspacePath.length === 0) {
+    return events
+  }
+  let changed = false
+  const adapted = events.map(event => {
+    if (event === null || typeof event !== 'object' || event.type !== WORKSPACE_ROOT_CHANGE) return event
+    const data = event.data
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) return event
+    if (isLocalAbsoluteDirectory(data.cwd)) return event
+    changed = true
+    return { ...event, data: { ...data, cwd: workspacePath } }
+  })
+  return changed ? adapted : events
+}
+
 /** Describe an unknown thrown value without leaking a stack. */
 function describeError(error) {
   return error instanceof Error ? error.message : String(error)
@@ -847,11 +901,14 @@ export async function importPlannedSession({ ctx, plan, signal } = {}) {
     ...(header.delegationDepth === undefined ? {} : { delegationDepth: header.delegationDepth }),
   }
   const inheritedEventCount = log.isSeeded ? log.inheritedEventCount : 0
+  // Working-directory changes from the source device must also be usable on
+  // this host; otherwise DSH's workingDirectory projection rejects the seed.
+  const seedEvents = adaptWorkingDirectoryEvents(log.events, workspaceInfo.path)
 
   let data
   try {
     data = await sessionData.create(sessionId, headerMeta, {
-      seed: log.events,
+      seed: seedEvents,
       inheritedEventCount,
       signal,
     })

@@ -68,7 +68,9 @@ This document is the shared contract for the parallel implementation. Code lives
   - A local session with the same session id is not overwritten; return
     `kind: "already-local"` and open it.
   - Othewise import while preserving the remote session id if free, with the target
-    workspace's main directory as header `cwd`.
+    workspace's main directory as header `cwd`; `workspace-root/change` event `cwd`
+    values that are not native absolute paths on this host (for example Windows drive
+    paths on macOS/Linux) are rewritten to that directory before seeding.
   - Reject an open-turn snapshot (`SESSION_BUSY_SNAPSHOT`) and unsupported formats.
   - A loaded session is not automatically enabled for roaming.
   - If any local ordinary session already has the same title, append
@@ -406,7 +408,11 @@ Steps:
 1. Refuse unless `plan.kind === 'ready'`; re-read and revalidate the remote log to
    avoid importing a file that changed after planning.
 2. Build header metadata: preserve `createdAt`, `agentPreset`; set `cwd` to the target
-   workspace main directory; preserve `isSeeded` and the inherited cut. Use
+   workspace main directory; preserve `isSeeded` and the inherited cut. Adapt the
+   validated event seed: every `workspace-root/change` whose `cwd` is not a native
+   absolute path for this host is rewritten to the target workspace main directory
+   (`adaptWorkingDirectoryEvents`); other event data, including an optional execution
+   host, is preserved and the parsed source rows are never mutated. Use
    `ctx.sessionData.create(sessionId, meta, { seed, inheritedEventCount, signal })`,
    then `ctx.agents.createFromData(data, { signal })`.
 3. Before disposing the live handle, if `plan.renamed` call
