@@ -38,16 +38,15 @@ window.__ModuleLoader__.load({
       'toast.dismiss': '关闭通知',
 
       'menu.root': '会话漫游',
-      'menu.enable': '启用数据漫游',
       'menu.sync': '立即同步数据',
       'menu.disable': '关闭会话漫游',
       'menu.noMethods': '尚未添加漫游方式，请先在“会话漫游”设置中添加',
       'menu.noMethodsHelp': '如何添加漫游方式',
       'menu.noMethodsHelpToast': '请在“会话漫游”设置页添加漫游方式，然后重新打开此菜单。',
-      'menu.enabledMethod': '✓ {name}',
+      'menu.enableMethod': '启用数据漫游：{name}',
+      'menu.enabledMethod': '✓ 已启用：{name}',
       'menu.enabledSummary': '已启用：{names}',
       'menu.enabledSummaryToast': '已启用数据漫游：{names}。可使用“立即同步数据”或“关闭会话漫游”。',
-      'menu.methodItem': '{name}',
       'menu.stateLoadFailed': '无法读取会话漫游状态：{reason}',
       'menu.stateRetry': '重试读取会话漫游状态',
       'menu.stateRetryProgress': '正在读取会话漫游状态…',
@@ -288,16 +287,15 @@ window.__ModuleLoader__.load({
       'toast.dismiss': 'Dismiss notification',
 
       'menu.root': 'Session roaming',
-      'menu.enable': 'Enable data roaming',
       'menu.sync': 'Sync data now',
       'menu.disable': 'Turn off session roaming',
       'menu.noMethods': 'No roaming methods yet. Add one in Session roaming settings first.',
       'menu.noMethodsHelp': 'How to add a roaming method',
       'menu.noMethodsHelpToast': 'Add a roaming method in Session roaming settings, then reopen this menu.',
-      'menu.enabledMethod': '✓ {name}',
+      'menu.enableMethod': 'Enable roaming: {name}',
+      'menu.enabledMethod': '✓ Enabled: {name}',
       'menu.enabledSummary': 'Enabled: {names}',
       'menu.enabledSummaryToast': 'Data roaming enabled: {names}. Use Sync data now or Turn off session roaming.',
-      'menu.methodItem': '{name}',
       'menu.stateLoadFailed': 'Could not read session roaming state: {reason}',
       'menu.stateRetry': 'Retry reading session roaming state',
       'menu.stateRetryProgress': 'Reading session roaming state…',
@@ -2389,12 +2387,15 @@ window.__ModuleLoader__.load({
       const boundMethodIds = isRecord(binding) && Array.isArray(binding.methodIds) ? binding.methodIds : []
       const boundSet = new Set(boundMethodIds.filter(id => typeof id === 'string'))
       const hasBinding = boundSet.size > 0
-      const enableItems = methods.map((method) => {
+      // DSH's Web Menu resolves nested submenu children as leaves and refuses to
+      // select an action that still has children. Keep every entry under the
+      // single Session roaming submenu as a leaf; never add a second children level.
+      const children = methods.map((method) => {
         const name = typeof method.name === 'string' && method.name !== '' ? method.name : method.id
         const enabled = boundSet.has(method.id)
         const item = {
           id: 'session-roaming-enable-' + method.id,
-          label: enabled ? t('menu.enabledMethod', { name }) : t('menu.methodItem', { name }),
+          label: enabled ? t('menu.enabledMethod', { name }) : t('menu.enableMethod', { name }),
           disabled: enabled,
           failureLabel: t('menu.actionFailed'),
         }
@@ -2408,29 +2409,24 @@ window.__ModuleLoader__.load({
         .map(method => (typeof method.name === 'string' && method.name !== '' ? method.name : method.id))
       if (enabledNames.length > 0) {
         const names = enabledNames.join(t('common.listSeparator'))
-        enableItems.push({
+        children.push({
           id: 'session-roaming-enabled-summary',
           label: t('menu.enabledSummary', { names }),
           run: () => { overlay.showToast(t('menu.enabledSummaryToast', { names }), 'info') },
         })
       }
-      if (enableItems.length === 0) {
-        enableItems.push({
+      if (methods.length === 0) {
+        children.push({
           id: 'session-roaming-no-methods',
           label: t('menu.noMethods'),
           disabled: true,
         })
-        enableItems.push({
+        children.push({
           id: 'session-roaming-no-methods-help',
           label: t('menu.noMethodsHelp'),
           run: () => { overlay.showToast(t('menu.noMethodsHelpToast'), 'info') },
         })
       }
-      const children = [{
-        id: 'session-roaming-enable',
-        label: t('menu.enable'),
-        children: enableItems,
-      }]
       if (hasBinding === true) {
         children.push({
           id: 'session-roaming-sync',

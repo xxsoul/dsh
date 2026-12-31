@@ -487,11 +487,13 @@ Additional fields are allowed if needed; don't remove these.
 - Register a context menu contribution for target `'session'` via
   `ctx.effect(() => ctx.contextMenus.register({ id: 'session-roaming', target: 'session',
   order: 500, resolve }))`. Resolve reads fresh `/state`; actions:
-  - "会话漫游" submenu containing:
-    - "启用数据漫游" submenu with one item per method. Checked/enabled methods are
-      marked and disabled; unchecked methods run POST enable. With no methods, show a
-      disabled explanatory child.
-    - "立即同步数据" (only when the session has at least one binding): POST sync; show
+- "会话漫游" submenu containing only leaf actions (DSH's context-menu Menu supports one
+  submenu level; a child action that itself has children is unreachable):
+  - one "启用数据漫游：<methodName>" row per not-yet-enabled method that runs POST
+    enable; enabled methods are marked "✓ 已启用：<methodName>" and do not offer a
+    second enable action. With no methods, show a disabled explanatory row plus a
+    focusable "how to add" guidance row.
+  - "立即同步数据" (only when the session has at least one binding): POST sync; show
       success/failure feedback.
     - "关闭会话漫游" (only when bound): open a modal asking "是否删除所有漫游数据？"
       with 是/否/取消. 是 -> POST disable `{ deleteData: true }`, 否 -> `{ deleteData:

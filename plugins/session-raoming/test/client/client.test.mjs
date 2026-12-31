@@ -300,6 +300,30 @@ function actionById(actions, id) {
   return undefined
 }
 
+function collectMenuActions(actions, depth = 0, out = []) {
+  for (const action of actions) {
+    out.push({ action, depth })
+    if (Array.isArray(action.children)) collectMenuActions(action.children, depth + 1, out)
+  }
+  return out
+}
+
+function assertSingleLevelMenu(actions) {
+  // DSH's Web Menu resolves submenu children as leaves and refuses to select an
+  // action that still has children. Only the contributed root may have children.
+  assert.ok(Array.isArray(actions) && actions.length > 0)
+  const entries = collectMenuActions(actions)
+  for (const { action, depth } of entries) {
+    if (depth === 0) continue
+    assert.equal(action.children, undefined, 'nested submenu action: ' + String(action.id))
+  }
+  const roots = entries.filter(entry => entry.depth === 0 && Array.isArray(entry.action.children))
+  assert.ok(roots.length > 0, 'expected the contributed root submenu')
+  for (const root of roots) {
+    assert.ok(root.action.children.length > 0, 'root submenu must not be empty')
+  }
+}
+
 function mountSettings(setup, closeImpl, options = {}) {
   const order = []
   setup.ctx.uiWorkspace.openSession = typeof options.openSession === 'function'
@@ -565,21 +589,30 @@ test('session menu fetches fresh state, marks enabled methods, and hides sync/di
     const root = actions[0]
     assert.equal(root.id, 'session-roaming')
     assert.equal(root.label, t('menu.root'))
-    const enable = actionById(actions, 'session-roaming-enable')
-    assert.ok(enable)
-    assert.equal(enable.label, t('menu.enable'))
-    assert.equal(enable.children.length, 3)
-    assert.equal(enable.children[0].label, t('menu.enabledMethod', { name: 'One' }))
-    assert.equal(enable.children[0].disabled, true)
-    assert.equal(enable.children[0].run, undefined)
-    assert.equal(enable.children[1].label, t('menu.methodItem', { name: 'Two' }))
-    assert.equal(enable.children[1].disabled, false)
-    assert.equal(typeof enable.children[1].run, 'function')
+    assertSingleLevelMenu(actions)
+    // The old nested "启用数据漫游" parent is gone; methods are flat leaves.
+    assert.equal(actionById(actions, 'session-roaming-enable'), undefined)
+    assert.equal(root.children.length, 5)
+    const enabledOne = actionById(actions, 'session-roaming-enable-m1')
+    assert.ok(enabledOne)
+    assert.equal(enabledOne.label, t('menu.enabledMethod', { name: 'One' }))
+    assert.equal(enabledOne.disabled, true)
+    assert.equal(enabledOne.run, undefined)
+    assert.equal(enabledOne.children, undefined)
+    const enableTwo = actionById(actions, 'session-roaming-enable-m2')
+    assert.ok(enableTwo)
+    assert.equal(enableTwo.label, t('menu.enableMethod', { name: 'Two' }))
+    assert.equal(enableTwo.disabled, false)
+    assert.equal(typeof enableTwo.run, 'function')
+    assert.equal(enableTwo.children, undefined)
     // Enabled methods remain visually disabled, with a focusable summary so keyboard
     // and screen-reader users can still perceive the state.
-    assert.equal(enable.children[2].label, t('menu.enabledSummary', { names: 'One' }))
-    assert.equal(typeof enable.children[2].run, 'function')
-    enable.children[2].run()
+    const summary = actionById(actions, 'session-roaming-enabled-summary')
+    assert.ok(summary)
+    assert.equal(summary.label, t('menu.enabledSummary', { names: 'One' }))
+    assert.equal(typeof summary.run, 'function')
+    assert.equal(summary.children, undefined)
+    summary.run()
     assert.equal(setup.overlay.getSnapshot().toast.tone, 'info')
     assert.equal(setup.overlay.getSnapshot().toast.message, t('menu.enabledSummaryToast', { names: 'One' }))
     assert.ok(actionById(actions, 'session-roaming-sync'))
@@ -587,24 +620,34 @@ test('session menu fetches fresh state, marks enabled methods, and hides sync/di
     assert.ok(actionById(actions, 'session-roaming-disable'))
     assert.equal(actionById(actions, 'session-roaming-disable').danger, true)
 
-    // Unbound session: only the enable submenu remains.
+    // Unbound session: two flat enable leaves, with no summary/sync/disable.
     const unbound = await setup.menuReg.resolve({ sessionId: 's2', displayTitle: 'Other' }, controller.signal)
     assert.equal(stub.calls.length, 2)
-    assert.equal(unbound[0].children.length, 1)
+    assertSingleLevelMenu(unbound)
+    assert.equal(unbound[0].children.length, 2)
     assert.equal(actionById(unbound, 'session-roaming-sync'), undefined)
     assert.equal(actionById(unbound, 'session-roaming-disable'), undefined)
-    assert.equal(actionById(unbound, 'session-roaming-enable').children[1].disabled, false)
+    assert.equal(actionById(unbound, 'session-roaming-enabled-summary'), undefined)
+    const unboundTwo = actionById(unbound, 'session-roaming-enable-m2')
+    assert.equal(unboundTwo.label, t('menu.enableMethod', { name: 'Two' }))
+    assert.equal(unboundTwo.disabled, false)
+    assert.equal(typeof unboundTwo.run, 'function')
+    assert.equal(unboundTwo.children, undefined)
 
-    // No configured methods: explanatory disabled child.
+    // No configured methods: disabled explanation plus focusable help, both flat.
     currentState = makeStatePayload([], {})
     const empty = await setup.menuReg.resolve({ sessionId: 's1', displayTitle: 'My Session' }, controller.signal)
-    const emptyEnable = actionById(empty, 'session-roaming-enable')
-    assert.equal(emptyEnable.children.length, 2)
-    assert.equal(emptyEnable.children[0].disabled, true)
-    assert.equal(emptyEnable.children[0].label, t('menu.noMethods'))
-    assert.equal(emptyEnable.children[1].label, t('menu.noMethodsHelp'))
-    assert.equal(typeof emptyEnable.children[1].run, 'function')
-    emptyEnable.children[1].run()
+    assertSingleLevelMenu(empty)
+    assert.equal(empty[0].children.length, 2)
+    assert.equal(empty[0].children[0].id, 'session-roaming-no-methods')
+    assert.equal(empty[0].children[0].disabled, true)
+    assert.equal(empty[0].children[0].label, t('menu.noMethods'))
+    assert.equal(empty[0].children[0].children, undefined)
+    assert.equal(empty[0].children[1].id, 'session-roaming-no-methods-help')
+    assert.equal(empty[0].children[1].label, t('menu.noMethodsHelp'))
+    assert.equal(typeof empty[0].children[1].run, 'function')
+    assert.equal(empty[0].children[1].children, undefined)
+    empty[0].children[1].run()
     assert.equal(setup.overlay.getSnapshot().toast.tone, 'info')
     assert.equal(setup.overlay.getSnapshot().toast.message, t('menu.noMethodsHelpToast'))
     assert.equal(actionById(empty, 'session-roaming-sync'), undefined)
@@ -612,6 +655,7 @@ test('session menu fetches fresh state, marks enabled methods, and hides sync/di
     // State failure: disabled diagnostic child, never throws.
     failure = { status: 404, payload: { ok: false, error: { code: 'METHOD_NOT_FOUND', message: 'host' } } }
     const failed = await setup.menuReg.resolve({ sessionId: 's1', displayTitle: 'My Session' }, controller.signal)
+    assertSingleLevelMenu(failed)
     assert.equal(failed[0].label, t('menu.root'))
     assert.equal(failed[0].children[0].disabled, true)
     assert.equal(failed[0].children[0].label, t('menu.stateLoadFailed', { reason: t('error.METHOD_NOT_FOUND') }))
@@ -634,6 +678,43 @@ test('session menu fetches fresh state, marks enabled methods, and hides sync/di
     failure = { abortError: true }
     const aborted = await setup.menuReg.resolve({ sessionId: 's1', displayTitle: 'My Session' }, controller.signal)
     assert.deepEqual(aborted, [])
+  } finally {
+    stub.restore()
+    setup.fakeCtx.dispose()
+  }
+})
+
+test('session menu never nests submenus beyond one level', async () => {
+  const setup = await setupClient()
+  const methods = [
+    { id: 'm1', name: 'One', type: 'onedrive', directory: 'C:\\One', intervalSeconds: 300 },
+    { id: 'm2', name: 'Two', type: 'onedrive', directory: 'C:\\Two', intervalSeconds: 300 },
+  ]
+  let current = makeStatePayload(methods, { s1: { methodIds: ['m1'] } })
+  let failure = null
+  const stub = installFetch(() => (failure !== null ? failure : { payload: current }))
+  try {
+    const controller = new AbortController()
+    const scenarios = [
+      { state: makeStatePayload(methods, { s1: { methodIds: ['m1'] } }), sessionId: 's1' },
+      { state: makeStatePayload(methods, { s1: { methodIds: ['m1', 'm2'] } }), sessionId: 's1' },
+      { state: makeStatePayload(methods, {}), sessionId: 's2' },
+      { state: makeStatePayload([], {}), sessionId: 's1' },
+    ]
+    for (const scenario of scenarios) {
+      current = scenario.state
+      const actions = await setup.menuReg.resolve({ sessionId: scenario.sessionId, displayTitle: 'T' }, controller.signal)
+      assertSingleLevelMenu(actions)
+      for (const action of actions) {
+        for (const child of action.children) {
+          assert.equal(child.children, undefined, 'submenu child must be a leaf: ' + String(child.id))
+        }
+      }
+    }
+    failure = { status: 500, payload: { ok: false, error: { code: 'INTERNAL', message: 'x' } } }
+    const failed = await setup.menuReg.resolve({ sessionId: 's1', displayTitle: 'T' }, controller.signal)
+    assertSingleLevelMenu(failed)
+    assert.equal(actionById(failed, 'session-roaming-state-retry').children, undefined)
   } finally {
     stub.restore()
     setup.fakeCtx.dispose()
