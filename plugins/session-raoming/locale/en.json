@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session roaming",
+    "description": "Roams selected sessions and their attachments through a OneDrive folder. Enable roaming from a session's menu, inspect methods and remote sessions in Settings, and load a roamed session into this DSH. Writes use your local OneDrive directory; this plugin does not call the OneDrive API. On exit it makes a bounded best-effort sync instead of asking for confirmation."
+  }
+}
